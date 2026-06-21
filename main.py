@@ -1,3 +1,4 @@
+from datetime import datetime
 from fastapi import FastAPI, HTTPException
 import json
 import os
@@ -10,6 +11,12 @@ import tiktoken
 
 from models import Transcript
 
+import re
+
+from pymongo import MongoClient
+
+from tasks import generate_pdf
+
 
 
 app = FastAPI(title="Synopsis AI Engine", version="1.0.0")
@@ -18,6 +25,12 @@ client = Groq(
     api_key=os.environ.get("GROQ_API_KEY"),
 )
 
+
+mongo_client = MongoClient("mongodb://localhost:27017")
+
+mongo_db = mongo_client["video_synopsis"]
+
+transcripts_collection = mongo_db["transcripts"]
 
 
 MODEL = "llama-3.3-70b-versatile"
@@ -41,18 +54,21 @@ def greet():
 @app.post("/api/v1/summary")
 def summarize(transcript: Transcript):
 
-    token_count = count_tokens(transcript.text)
+    cleaned_text = sanitize_transcript(transcript.text)
+
+    token_count = count_tokens(cleaned_text)
+
     print(f"[INFO] Transcript received: {token_count} tokens")
 
     if token_count <= SAFE_LIMIT:
         print("[INFO] Short transcript — single-pass summarization")
         summary_text = summarize_single(
-            transcript.video_url, transcript.video_title, transcript.text
+            transcript.video_url, transcript.video_title, cleaned_text
         )
     else:
         print(f"[INFO] Long transcript ({token_count} tokens) — triggering Map-Reduce")
         summary_text = summarize_map_reduce(
-            transcript.video_url, transcript.video_title, transcript.text
+            transcript.video_url, transcript.video_title, cleaned_text
         )
 
     # Clean and parse the LLM response into JSON
@@ -65,7 +81,15 @@ def summarize(transcript: Transcript):
             detail=f"LLM returned invalid JSON: {e}. Raw snippet: {summary_text[:300]}"
         )
 
-    return {"summary": summary_json}
+    response_json = {
+        "video_metadata": {
+            "title": transcript.video_title,
+            "video_url": transcript.video_url
+        },
+        "summary": summary_json,
+    }
+    generate_pdf.delay(response_json)
+    return response_json
 
 
 
@@ -84,9 +108,11 @@ def chunk_text(text: str) -> list[str]:
         encoder = tiktoken.encoding_for_model(MODEL)
     except KeyError:
         encoder = tiktoken.get_encoding("cl100k_base")
+
     tokens = encoder.encode(text)
     chunks = []
     start = 0
+
     while start < len(tokens):
         end = min(start + CHUNK_SIZE, len(tokens))
         chunk_tokens = tokens[start:end]
@@ -134,6 +160,33 @@ def extract_json(text: str) -> str:
         text = text[start_idx:end_idx + 1]
 
     return text
+
+
+def sanitize_transcript(text: str) -> str:
+
+    # remove zero-width chars
+    text = re.sub(
+        r'[\u200B\u200C\u200D\uFEFF]',
+        '',
+        text
+    )
+
+    # normalize quotes
+    text = text.replace("’", "'")
+    text = text.replace(""", '"')
+    text = text.replace(""", '"')
+
+    # collapse spaces
+    text = re.sub(r'\s+', ' ', text)
+
+    # collapse repeated words
+    text = re.sub(
+        r'\b(\w+)\s+\1\b',
+        r'\1',
+        text,
+        flags=re.IGNORECASE
+    )
+    return text.strip()
 
 
 # Single-Pass Summarization
@@ -275,3 +328,47 @@ def summarize_map_reduce(url: str, title: str, text: str) -> str:
     # Pass the combined preamble AS the transcript text into summarize_single.
     # summarize_single will prepend the full SYNOPSIS_SYSTEM_PROMPT, guaranteeing JSON schema compliance.
     return summarize_single(url, title, reduce_preamble)
+
+
+
+
+
+""" final endpoint for taking transcript from mongo db and summarizing it    """
+
+@app.post("/api/v1/summary/mongo/{video_id}")
+def summarize_from_mongo(video_id: str):
+
+    doc = transcripts_collection.find_one(
+        {"video_id": video_id}
+    )
+
+    if not doc:
+        raise HTTPException(
+            status_code=404,
+            detail="Transcript not found"
+        )
+
+    transcript_text = doc["transcript_text"]
+
+    title = doc["metadata"]["title"]
+
+    cleaned_text = sanitize_transcript(transcript_text)
+
+    token_count = count_tokens(cleaned_text)
+
+    if token_count <= SAFE_LIMIT:
+        summary_text = summarize_single(
+            "",
+            title,
+            cleaned_text
+        )
+    else:
+        summary_text = summarize_map_reduce(
+            "",
+            title,
+            cleaned_text
+        )
+
+    cleaned_json = extract_json(summary_text)
+
+    return json.loads(cleaned_json)

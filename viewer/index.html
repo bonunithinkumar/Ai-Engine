@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Synopsis JSON Viewer</title>
+<style>
+  :root {
+    --bg: #f3f4f6;
+    --doc-bg: #ffffff;
+    --text: #1f2937;
+    --text-light: #4b5563;
+    --primary: #2563eb;
+    --border: #e5e7eb;
+  }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background-color: var(--bg);
+    color: var(--text);
+    display: flex;
+    height: 100vh;
+  }
+  #sidebar {
+    width: 400px;
+    background: #fff;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
+    box-sizing: border-box;
+  }
+  #sidebar h2 {
+    margin-top: 0;
+    font-size: 1.25rem;
+    color: var(--text);
+  }
+  textarea {
+    flex: 1;
+    width: 100%;
+    resize: none;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px;
+    margin-bottom: 15px;
+    box-sizing: border-box;
+    background-color: #fafafa;
+  }
+  button {
+    background: var(--primary);
+    color: #fff;
+    border: none;
+    padding: 12px;
+    border-radius: 6px;
+    font-size: 16px;
+    cursor: pointer;
+    font-weight: 600;
+    transition: background 0.2s;
+  }
+  button:hover {
+    background: #1d4ed8;
+  }
+  #main {
+    flex: 1;
+    overflow-y: auto;
+    padding: 40px;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+  #document {
+    background: var(--doc-bg);
+    width: 100%;
+    max-width: 800px;
+    padding: 60px;
+    border-radius: 12px;
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+    display: none; /* Hidden until rendered */
+  }
+  #document.visible {
+    display: block;
+  }
+  .error {
+    color: #dc2626;
+    background: #fee2e2;
+    padding: 10px;
+    border-radius: 6px;
+    margin-bottom: 15px;
+    font-weight: 500;
+    font-size: 14px;
+    display: none;
+    word-break: break-word;
+  }
+  
+  /* Document Typography Styles */
+  .doc-title {
+    font-size: 2.5rem;
+    font-weight: 800;
+    margin-top: 0;
+    margin-bottom: 1.5rem;
+    line-height: 1.2;
+    color: #111827;
+  }
+  .doc-synopsis {
+    font-size: 1.25rem;
+    color: var(--text-light);
+    line-height: 1.7;
+    margin-bottom: 2.5rem;
+  }
+  .section-title {
+    font-size: 1.5rem;
+    font-weight: 700;
+    margin-top: 3rem;
+    margin-bottom: 1.25rem;
+    border-bottom: 2px solid var(--bg);
+    padding-bottom: 0.5rem;
+    color: #111827;
+  }
+  .insight-list, .action-list {
+    padding-left: 1.5rem;
+    margin: 0;
+  }
+  .insight-list li, .action-list li {
+    margin-bottom: 0.75rem;
+    line-height: 1.6;
+    color: var(--text);
+  }
+  .topic-item {
+    margin-bottom: 2rem;
+  }
+  .topic-name {
+    font-weight: 700;
+    font-size: 1.15rem;
+    margin-bottom: 0.5rem;
+    color: #111827;
+  }
+  .topic-desc {
+    color: var(--text-light);
+    line-height: 1.7;
+    margin: 0;
+  }
+  .doc-closing {
+    margin-top: 4rem;
+    padding: 1.5rem 2rem;
+    background: #f8fafc;
+    border-left: 4px solid var(--primary);
+    border-radius: 0 8px 8px 0;
+    font-style: italic;
+    color: var(--text-light);
+    line-height: 1.7;
+    font-size: 1.1rem;
+  }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+</head>
+<body>
+
+<div id="sidebar">
+  <h2>Synopsis JSON Viewer</h2>
+  <p style="font-size: 14px; color: #666; margin-top: 0; margin-bottom: 15px; line-height: 1.4;">
+    Paste your API JSON response below to instantly preview what it looks like as a rendered document.
+  </p>
+  <div id="errorMsg" class="error"></div>
+  <textarea id="jsonInput" placeholder='Paste your JSON here...\n\n{\n  "basic_summary": { ... }\n}'></textarea>
+  <button id="renderBtn">Render Document</button>
+  <button id="downloadPdfBtn" style="display: none; margin-top: 10px; background: #10b981;">Download PDF</button>
+</div>
+
+<div id="main">
+  <div id="document">
+    <h1 id="docTitle" class="doc-title"></h1>
+    <div id="docSynopsis" class="doc-synopsis"></div>
+    
+    <div id="keyInsightsSection">
+      <h2 class="section-title">Key Insights</h2>
+      <ul id="docInsights" class="insight-list"></ul>
+    </div>
+
+    <div id="actionItemsSection">
+      <h2 class="section-title">Action Items</h2>
+      <ul id="docActions" class="action-list"></ul>
+    </div>
+
+    <div id="topicBreakdownSection">
+      <h2 class="section-title">Topic Breakdown</h2>
+      <div id="docTopics"></div>
+    </div>
+
+    <div id="docClosing" class="doc-closing"></div>
+  </div>
+</div>
+
+<script>
+  document.getElementById('renderBtn').addEventListener('click', () => {
+    const input = document.getElementById('jsonInput').value.trim();
+    const errorMsg = document.getElementById('errorMsg');
+    const doc = document.getElementById('document');
+    
+    if (!input) {
+      errorMsg.textContent = 'Please paste some JSON first.';
+      errorMsg.style.display = 'block';
+      doc.classList.remove('visible');
+      return;
+    }
+    
+    errorMsg.style.display = 'none';
+    
+    try {
+      let data = JSON.parse(input);
+      
+      // Automatically handle cases where the output is wrapped in a top-level {"summary": { ... }} object
+      if (data.summary && data.summary.basic_summary) {
+        data = data.summary;
+      }
+      
+      // Clear previous items
+      document.getElementById('docInsights').innerHTML = '';
+      document.getElementById('docActions').innerHTML = '';
+      document.getElementById('docTopics').innerHTML = '';
+      
+      // Populate Title & Synopsis
+      document.getElementById('docTitle').textContent = data.topics_covered?.title || 'Video Synopsis';
+      document.getElementById('docSynopsis').textContent = data.basic_summary?.overall_synopsis || '';
+      
+      // Populate Key Insights
+      const insights = data.detailed_summary?.key_insights || [];
+      const insightsSection = document.getElementById('keyInsightsSection');
+      if (insights.length > 0) {
+        insightsSection.style.display = 'block';
+        insights.forEach(item => {
+          const li = document.createElement('li');
+          li.textContent = item;
+          document.getElementById('docInsights').appendChild(li);
+        });
+      } else {
+        insightsSection.style.display = 'none';
+      }
+      
+      // Populate Action Items
+      const actions = data.detailed_summary?.action_items || [];
+      const actionsSection = document.getElementById('actionItemsSection');
+      if (actions.length > 0) {
+        actionsSection.style.display = 'block';
+        actions.forEach(item => {
+          const li = document.createElement('li');
+          li.textContent = item;
+          document.getElementById('docActions').appendChild(li);
+        });
+      } else {
+        actionsSection.style.display = 'none';
+      }
+      
+      // Populate Topic Breakdown
+      const topics = data.detailed_summary?.topic_breakdown || [];
+      const topicsSection = document.getElementById('topicBreakdownSection');
+      if (topics.length > 0) {
+        topicsSection.style.display = 'block';
+        topics.forEach(t => {
+          const div = document.createElement('div');
+          div.className = 'topic-item';
+          
+          const title = document.createElement('div');
+          title.className = 'topic-name';
+          title.textContent = t.topic;
+          
+          const desc = document.createElement('p');
+          desc.className = 'topic-desc';
+          desc.textContent = t.explanation;
+          
+          div.appendChild(title);
+          div.appendChild(desc);
+          document.getElementById('docTopics').appendChild(div);
+        });
+      } else {
+        topicsSection.style.display = 'none';
+      }
+      
+      // Populate Closing Note
+      const closing = data.closing_note || '';
+      const closingDiv = document.getElementById('docClosing');
+      if (closing) {
+        closingDiv.style.display = 'block';
+        closingDiv.textContent = closing;
+      } else {
+        closingDiv.style.display = 'none';
+      }
+      
+      // Show the document and download button
+      doc.classList.add('visible');
+      document.getElementById('downloadPdfBtn').style.display = 'block';
+      
+    } catch (e) {
+      errorMsg.textContent = 'Invalid JSON: ' + e.message;
+      errorMsg.style.display = 'block';
+      doc.classList.remove('visible');
+      document.getElementById('downloadPdfBtn').style.display = 'none';
+    }
+  });
+
+  document.getElementById('downloadPdfBtn').addEventListener('click', () => {
+    const element = document.getElementById('document');
+    const opt = {
+      margin:       10,
+      filename:     'Synopsis_Document.pdf',
+      image:        { type: 'jpeg', quality: 0.98 },
+      html2canvas:  { scale: 2 },
+      jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
+    };
+    html2pdf().set(opt).from(element).save();
+  });
+</script>
+</body>
+</html>
